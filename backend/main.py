@@ -1,0 +1,66 @@
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+from xgboost import XGBClassifier
+
+import pandas as pd
+import json
+
+# Initialize FastAPI
+app = FastAPI(title="Real-Time Fraud Detection API")
+
+# Load trained model
+model = XGBClassifier()
+model.load_model("models/xgboost_fraud_model.json")
+
+# Load feature names
+with open("models/feature_names.json", "r") as f:
+    feature_names = json.load(f)
+
+
+# Define request structure
+class Transaction(BaseModel):
+    features: dict[str, float]
+
+
+# Home endpoint
+@app.get("/")
+def home():
+    return {"message": "Fraud Detection API is running!"}
+
+
+# Prediction endpoint
+@app.post("/predict")
+def predict(transaction: Transaction):
+
+    # Check that all required features are present
+    missing = set(feature_names) - set(transaction.features)
+    extra = set(transaction.features) - set(feature_names)
+
+    if missing or extra:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "missing_features": list(missing),
+                "unexpected_features": list(extra)
+            }
+        )
+
+    # Convert input into DataFrame with correct feature order
+    input_data = pd.DataFrame(
+        [[transaction.features[name] for name in feature_names]],
+        columns=feature_names
+    )
+
+    # Predict fraud probability
+    probability = float(model.predict_proba(input_data)[0][1])
+
+    # Apply threshold
+    threshold = 0.7
+
+    decision = "review" if probability >= threshold else "approve"
+
+    return {
+        "fraud_probability": round(probability, 4),
+        "decision": decision
+    }
