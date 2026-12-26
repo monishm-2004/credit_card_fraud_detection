@@ -1,5 +1,5 @@
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends, Query
 from pydantic import BaseModel
 from xgboost import XGBClassifier
 from sqlalchemy.orm import Session
@@ -83,8 +83,18 @@ def predict(transaction: Transaction,db: Session = Depends(get_db)):
 
 
 @app.get("/transactions")
-def get_transactions(db: Session = Depends(get_db)):
+def get_transactions(
+    db: Session = Depends(get_db),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0)
+):
 
-    transactions = db.query(TransactionRecord).all()
+    transactions = (
+        db.query(TransactionRecord)
+        .order_by(TransactionRecord.id)
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
 
     return transactions
