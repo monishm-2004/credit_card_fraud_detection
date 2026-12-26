@@ -2,6 +2,10 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from xgboost import XGBClassifier
+from sqlalchemy.orm import Session
+from fastapi import Depends
+from backend.database import get_db
+from backend.database_model import TransactionRecord
 
 import pandas as pd
 import json
@@ -31,7 +35,7 @@ def home():
 
 # Prediction endpoint
 @app.post("/predict")
-def predict(transaction: Transaction):
+def predict(transaction: Transaction,db: Session = Depends(get_db)):
 
     # Check that all required features are present
     missing = set(feature_names) - set(transaction.features)
@@ -60,7 +64,27 @@ def predict(transaction: Transaction):
 
     decision = "review" if probability >= threshold else "approve"
 
+    # Create a database record
+    record = TransactionRecord(
+        amount=transaction.features["Amount"],
+        fraud_probability=probability,
+        decision=decision
+    )
+    # Save the record
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+
     return {
+        "transaction_id": record.id,
         "fraud_probability": round(probability, 4),
         "decision": decision
     }
+
+
+@app.get("/transactions")
+def get_transactions(db: Session = Depends(get_db)):
+
+    transactions = db.query(TransactionRecord).all()
+
+    return transactions

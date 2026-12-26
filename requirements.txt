@@ -4,3 +4,7 @@ joblib
 pandas
 scikit-learn
 xgboost
+requests
+pytest
+sqlalchemy
+psycopg[binary]
