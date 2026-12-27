@@ -79,3 +79,21 @@ def test_extra_feature():
     )
 
     assert response.status_code == 400
+
+
+def test_stats_endpoint():
+
+    response = requests.get(f"{BASE_URL}/stats")
+
+    assert response.status_code == 200
+
+    result = response.json()
+
+    assert "total_transactions" in result
+    assert "approved_transactions" in result
+    assert "review_transactions" in result
+
+    # Every transaction is either approved or sent to review
+    assert result["total_transactions"] == (
+        result["approved_transactions"] + result["review_transactions"]
+    )

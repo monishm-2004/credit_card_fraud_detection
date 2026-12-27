@@ -1,19 +1,38 @@
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Depends, Query
 from pydantic import BaseModel
 from xgboost import XGBClassifier
 from sqlalchemy.orm import Session
-from fastapi import Depends
-from backend.database import get_db
+from backend.database import get_db, SessionLocal
 from backend.database_model import TransactionRecord
-from backend.redis_client import update_transaction_stats, redis_client
+from backend.redis_client import (
+    STATS_KEY,
+    redis_client,
+    update_transaction_stats
+)
+from backend.stats import reconcile_stats
 from redis.exceptions import RedisError
 
 import pandas as pd
 import json
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Rebuild Redis counters from Postgres whenever the API starts.
+    db = SessionLocal()
+    try:
+        reconcile_stats(db)
+    except RedisError as e:
+        print("Redis reconciliation failed:", e)
+    finally:
+        db.close()
+    yield
+
+
 # Initialize FastAPI
-app = FastAPI(title="Real-Time Fraud Detection API")
+app = FastAPI(title="Real-Time Fraud Detection API", lifespan=lifespan)
 
 # Load trained model
 model = XGBClassifier()
@@ -76,11 +95,16 @@ def predict(transaction: Transaction,db: Session = Depends(get_db)):
     db.add(record)
     db.commit()
     db.refresh(record)
-    try:
-     update_transaction_stats(decision)
 
+    try:
+        if redis_client.exists(STATS_KEY):
+            update_transaction_stats(decision)
+        else:
+            # Redis was restarted and lost the counters. Rebuild from Postgres;
+            # the new record is already committed, so reconcile includes it.
+            reconcile_stats(db)
     except RedisError as e:
-     print("Redis update failed:", e)
+        print("Redis update failed:", e)
 
     return {
         "transaction_id": record.id,
@@ -107,10 +131,15 @@ def get_transactions(
     return transactions
 
 @app.get("/stats")
-def get_stats():
+def get_stats(db: Session = Depends(get_db)):
 
     try:
-        stats = redis_client.hgetall("fraud_detection:stats")
+        stats = redis_client.hgetall(STATS_KEY)
+
+        # If Redis was restarted and the hash is missing, rebuild it from Postgres.
+        if not stats:
+            reconcile_stats(db)
+            stats = redis_client.hgetall(STATS_KEY)
 
         return {
             "total_transactions": int(stats.get("total", 0)),
