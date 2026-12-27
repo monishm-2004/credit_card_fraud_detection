@@ -6,6 +6,8 @@ from sqlalchemy.orm import Session
 from fastapi import Depends
 from backend.database import get_db
 from backend.database_model import TransactionRecord
+from backend.redis_client import update_transaction_stats, redis_client
+from redis.exceptions import RedisError
 
 import pandas as pd
 import json
@@ -74,6 +76,11 @@ def predict(transaction: Transaction,db: Session = Depends(get_db)):
     db.add(record)
     db.commit()
     db.refresh(record)
+    try:
+     update_transaction_stats(decision)
+
+    except RedisError as e:
+     print("Redis update failed:", e)
 
     return {
         "transaction_id": record.id,
@@ -98,3 +105,21 @@ def get_transactions(
     )
 
     return transactions
+
+@app.get("/stats")
+def get_stats():
+
+    try:
+        stats = redis_client.hgetall("fraud_detection:stats")
+
+        return {
+            "total_transactions": int(stats.get("total", 0)),
+            "approved_transactions": int(stats.get("approve", 0)),
+            "review_transactions": int(stats.get("review", 0))
+        }
+
+    except RedisError:
+        raise HTTPException(
+            status_code=503,
+            detail="Redis is currently unavailable"
+        )

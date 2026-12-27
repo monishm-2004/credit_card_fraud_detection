@@ -8,3 +8,4 @@ requests
 pytest
 sqlalchemy
 psycopg[binary]
+redis
