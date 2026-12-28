@@ -1,3 +1,10 @@
+import sys
+from pathlib import Path
+
+# Allow running this file directly: python3 backend/stats.py
+if __name__ == "__main__":
+    sys.path.append(str(Path(__file__).resolve().parent.parent))
+
 from sqlalchemy import func
 
 from backend.database import SessionLocal
