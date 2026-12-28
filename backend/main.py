@@ -2,20 +2,15 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Depends, Query
 from pydantic import BaseModel
-from xgboost import XGBClassifier
 from sqlalchemy.orm import Session
-from backend.database import get_db, SessionLocal
-from backend.database_model import TransactionRecord
-from backend.redis_client import (
-    STATS_KEY,
-    redis_client,
-    update_transaction_stats
-)
-from backend.stats import reconcile_stats
 from redis.exceptions import RedisError
 
-import pandas as pd
-import json
+from backend.database import get_db, SessionLocal
+from backend.database_model import TransactionRecord
+from backend.validation_and_prediction import predict, validate_features
+from backend.redis_client import STATS_KEY, redis_client
+from backend.stats import reconcile_stats
+from backend.saving_trans import save_transaction
 
 
 @asynccontextmanager
@@ -34,14 +29,6 @@ async def lifespan(app: FastAPI):
 # Initialize FastAPI
 app = FastAPI(title="Real-Time Fraud Detection API", lifespan=lifespan)
 
-# Load trained model
-model = XGBClassifier()
-model.load_model("models/xgboost_fraud_model.json")
-
-# Load feature names
-with open("models/feature_names.json", "r") as f:
-    feature_names = json.load(f)
-
 
 # Define request structure
 class Transaction(BaseModel):
@@ -56,11 +43,10 @@ def home():
 
 # Prediction endpoint
 @app.post("/predict")
-def predict(transaction: Transaction,db: Session = Depends(get_db)):
+def predict_endpoint(transaction: Transaction, db: Session = Depends(get_db)):
 
     # Check that all required features are present
-    missing = set(feature_names) - set(transaction.features)
-    extra = set(transaction.features) - set(feature_names)
+    missing, extra = validate_features(transaction.features)
 
     if missing or extra:
         raise HTTPException(
@@ -71,40 +57,14 @@ def predict(transaction: Transaction,db: Session = Depends(get_db)):
             }
         )
 
-    # Convert input into DataFrame with correct feature order
-    input_data = pd.DataFrame(
-        [[transaction.features[name] for name in feature_names]],
-        columns=feature_names
+    probability, decision = predict(transaction.features)
+
+    record = save_transaction(
+        db,
+        transaction.features["Amount"],
+        probability,
+        decision
     )
-
-    # Predict fraud probability
-    probability = float(model.predict_proba(input_data)[0][1])
-
-    # Apply threshold
-    threshold = 0.7
-
-    decision = "review" if probability >= threshold else "approve"
-
-    # Create a database record
-    record = TransactionRecord(
-        amount=transaction.features["Amount"],
-        fraud_probability=probability,
-        decision=decision
-    )
-    # Save the record
-    db.add(record)
-    db.commit()
-    db.refresh(record)
-
-    try:
-        if redis_client.exists(STATS_KEY):
-            update_transaction_stats(decision)
-        else:
-            # Redis was restarted and lost the counters. Rebuild from Postgres;
-            # the new record is already committed, so reconcile includes it.
-            reconcile_stats(db)
-    except RedisError as e:
-        print("Redis update failed:", e)
 
     return {
         "transaction_id": record.id,
@@ -129,6 +89,7 @@ def get_transactions(
     )
 
     return transactions
+
 
 @app.get("/stats")
 def get_stats(db: Session = Depends(get_db)):
