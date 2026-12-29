@@ -1,11 +1,13 @@
+import os
+
 import redis
 
 STATS_KEY = "fraud_detection:stats"
 
 redis_client = redis.Redis(
-    host="localhost",
-    port=6379,
-    db=0,
+    host=os.getenv("REDIS_HOST", "localhost"),
+    port=int(os.getenv("REDIS_PORT", "6379")),
+    db=int(os.getenv("REDIS_DB", "0")),
     decode_responses=True,
     socket_connect_timeout=1, #api fails fast if redis is down, so we don't want to wait too long   
     socket_timeout=1

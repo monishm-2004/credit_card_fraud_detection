@@ -1,10 +1,11 @@
+import os
 from datetime import datetime
 
 import pandas as pd
 import requests
 import streamlit as st
 
-DEFAULT_API_URL = "http://127.0.0.1:8000"
+DEFAULT_API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
 
 st.set_page_config(
     page_title="Fraud Detection Dashboard",
